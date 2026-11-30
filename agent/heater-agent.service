@@ -1,5 +1,5 @@
 [Unit]
-Description=Heizungs-Agent (Sunster BLE <-> MQTT)
+Description=Heizungs-Agent (Sunster BLE <-> Server)
 After=bluetooth.target network-online.target
 Wants=bluetooth.target network-online.target
 

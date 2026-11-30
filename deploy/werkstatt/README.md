@@ -1,8 +1,9 @@
 # Mini-PC in der Werkstatt einrichten
 
 Auf dem Mini-PC laufen:
-- **WireGuard** direkt auf dem System. Der Tunnel zum Rootserver baut sich beim Booten auf.
-- **heater-agent** in Docker. Er steuert die Heizungen per Bluetooth und spricht über den Tunnel mit dem Server.
+- **heater-agent** in Docker. Er steuert die Heizungen per Bluetooth und meldet sich per HTTP beim Server.
+- **WireGuard** (optional, empfohlen) direkt auf dem System. Der Tunnel zum Server baut sich beim Booten auf.
+  Ohne VPN verbindet sich der Agent über die HTTPS-Adresse der WebApp.
 - Optional ein normaler Desktop mit Browser für Reparaturanleitungen.
 
 ## 1. Betriebssystem
@@ -25,7 +26,7 @@ sudo systemctl enable --now bluetooth docker
 
 Bluetooth prüfen: `bluetoothctl show` sollte `Powered: yes` zeigen.
 
-## 3. WireGuard
+## 3. WireGuard (optional)
 
 ```bash
 wg genkey | sudo tee /etc/wireguard/privatekey | wg pubkey | sudo tee /etc/wireguard/publickey
@@ -42,12 +43,12 @@ Den Public Key des Mini-PCs auf dem Rootserver als Peer eintragen (siehe Ende vo
 git clone https://github.com/lxca1909/heizungssteuerung.git /opt/heizungssteuerung
 cd /opt/heizungssteuerung/deploy/werkstatt
 cp .env.example .env && chmod 600 .env
-nano .env        # MQTT-Passwort, Heizungsadressen und PINs eintragen
+nano .env        # SERVER_URL, AGENT_TOKEN, Heizungsadressen und PINs eintragen
 docker compose up -d --build
 docker compose logs -f
 ```
 
-Im Log sollten `MQTT verbunden` und `… verbunden` für jede Heizung erscheinen.
+Im Log sollten `Server erreichbar` und `… verbunden` für jede Heizung erscheinen.
 Alle Einstellungen, auch die Sicherheitsregeln, stehen in `.env`. Die Datei gelangt nie ins Repo.
 
 ## Hinweise

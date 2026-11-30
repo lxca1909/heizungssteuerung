@@ -2,7 +2,7 @@
 
 Fernsteuerung für **Sunster-Dieselstandheizungen** über das Internet, statt nur per Bluetooth in Reichweite der Handy-App.
 
-Gebaut für eine Motorradwerkstatt mit zwei Heizungen. Ein Mini-PC in der Werkstatt spricht per Bluetooth mit den Heizungen. Über einen WireGuard-Tunnel ist er mit einem Server verbunden, auf dem eine WebApp läuft.
+Gebaut für eine Motorradwerkstatt mit zwei Heizungen. Ein Mini-PC in der Werkstatt spricht per Bluetooth mit den Heizungen und meldet sich per HTTP bei einem Server, auf dem die WebApp läuft. Am besten geschieht das durch einen WireGuard-Tunnel, es geht aber auch ohne VPN über HTTPS. Optional lässt sich statt HTTP auch MQTT verwenden.
 
 <p align="center"><b>Vollgas oder Wunschtemperatur · Live-Status · automatische Abschaltung · Push aufs Handy</b></p>
 
@@ -21,11 +21,11 @@ Gebaut für eine Motorradwerkstatt mit zwei Heizungen. Ein Mini-PC in der Werkst
 ```
  [Heizung 1]  [Heizung 2]
        \  Bluetooth LE  /
-  ┌──────────────────────────────┐        WireGuard         ┌──────────────────────────────────┐
-  │ Mini-PC Werkstatt            │ ───────────────────────▶ │ Rootserver                       │
-  │  heater-agent (Docker)       │        MQTT              │  Mosquitto (nur im VPN)          │
-  │  · Bluetooth-Steuerung       │                          │  WebApp (FastAPI) ◀── Caddy/HTTPS│
-  │  · Sicherheitsregeln         │                          │  · Login, Live-Status, Verlauf   │
+  ┌──────────────────────────────┐   HTTP (Long-Polling)    ┌──────────────────────────────────┐
+  │ Mini-PC Werkstatt            │ ───────────────────────▶ │ Server                           │
+  │  heater-agent (Docker)       │   über WireGuard oder    │  WebApp (FastAPI) ◀── Caddy/HTTPS│
+  │  · Bluetooth-Steuerung       │   HTTPS, mit Token       │  · Login, Live-Status, Verlauf   │
+  │  · Sicherheitsregeln         │   (optional: MQTT)       │  · Push-Nachrichten              │
   └──────────────────────────────┘                          └──────────────────────────────────┘
                                                                          ▲
                                                                Handy / Browser
@@ -34,10 +34,10 @@ Gebaut für eine Motorradwerkstatt mit zwei Heizungen. Ein Mini-PC in der Werkst
 | Ordner | Inhalt | Läuft auf |
 |---|---|---|
 | [`probe/`](probe/) | Testskript: Heizung per Bluetooth suchen, auslesen, schalten | Laptop/PC mit Bluetooth |
-| [`agent/`](agent/) | `heater-agent`: Bluetooth ↔ MQTT, Sicherheitsregeln | Mini-PC Werkstatt |
+| [`agent/`](agent/) | `heater-agent`: Bluetooth ↔ Server (HTTP oder MQTT), Sicherheitsregeln | Mini-PC Werkstatt |
 | [`server/`](server/) | WebApp: Login, Status, Steuerung, Verlauf, Push | Rootserver |
-| [`deploy/`](deploy/) | Docker Compose für den Server (Mosquitto + WebApp), Caddy-Vorlage | Rootserver |
-| [`deploy/werkstatt/`](deploy/werkstatt/) | Docker Compose für den Agenten, WireGuard-Vorlage | Mini-PC Werkstatt |
+| [`deploy/`](deploy/) | Docker Compose für den Server (WebApp, optional Mosquitto), Caddy-Vorlage | Server |
+| [`deploy/werkstatt/`](deploy/werkstatt/) | Docker Compose für den Agenten, WireGuard-Vorlage (optional) | Mini-PC Werkstatt |
 
 ## Schnellstart
 
@@ -48,7 +48,7 @@ Gebaut für eine Motorradwerkstatt mit zwei Heizungen. Ein Mini-PC in der Werkst
    python heater_probe.py status AA:BB:CC:DD:EE:FF
    ```
 2. **Server einrichten:** siehe [`deploy/README.md`](deploy/README.md). Dort kommen `./setup.sh`, der Login, `docker compose up -d` und der Caddy-Block.
-3. **Mini-PC einrichten:** siehe [`deploy/werkstatt/README.md`](deploy/werkstatt/README.md). Dort kommen WireGuard, `.env` und `docker compose up -d`.
+3. **Mini-PC einrichten:** siehe [`deploy/werkstatt/README.md`](deploy/werkstatt/README.md). Dort kommen `.env` (Server-Adresse und Token), optional WireGuard, und `docker compose up -d`.
 
 ## Sicherheit
 
@@ -60,12 +60,12 @@ Eine Dieselheizung ist eine Feuerstätte. Wer sie aus der Ferne startet, ist nic
 | Erinnerung vor der Abschaltung | 15 min vorher |
 | Kein Start bei Fehlercode oder in der Abkühlphase | immer |
 | Vollgas aus, wenn der Raum zu warm ist | 30 °C |
-| CO-Abschaltung (optional, mit Sensor per MQTT oder CO-Wert der Heizung) | ab 50 ppm, Freigabe unter 20 ppm |
+| CO-Abschaltung (optional, nur mit externem Sensor per MQTT) | ab 50 ppm, Freigabe unter 20 ppm |
 
 Außerdem gilt:
 - **Ein geprüfter CO-Melder (EN 50291) und ein Rauchmelder gehören in jeden Raum mit Dieselheizung.** Diese Software ersetzt sie nicht.
 - **Die PIN der Heizung in der Sunster-App ändern.** Ab Werk ist sie meist `1234`, und jeder in Bluetooth-Reichweite kennt sie.
-- Der MQTT-Broker ist nur im WireGuard-Netz erreichbar, die WebApp nur über HTTPS mit Login.
+- Die WebApp ist nur über HTTPS mit Login erreichbar. Die Agent-Schnittstelle ist per Token geschützt und idealerweise nur im WireGuard-Netz erreichbar.
 
 ## Protokoll (Sunster V2.1)
 

@@ -8,6 +8,7 @@ user webapp
 topic readwrite werkstatt/#
 topic read werkstatt-sensor/#
 
-# ESP32-Sensorknoten (später)
-user sensor
-topic readwrite werkstatt-sensor/#
+# Optional: externer Sensor (z. B. ESPHome-CO-Sensor) – Benutzer selbst mit
+# mosquitto_passwd anlegen und im Agent CO_TOPIC setzen
+# user sensor
+# topic readwrite werkstatt-sensor/#

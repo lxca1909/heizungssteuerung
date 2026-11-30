@@ -7,7 +7,6 @@ import logging
 
 from .agent import Agent, HeaterWorker
 from .config import load_config
-from .mqtt import MqttBridge
 from .safety import Safety
 from .sunster import SunsterHeater
 
@@ -16,7 +15,12 @@ async def amain(config_path: str) -> None:
     cfg = load_config(config_path)
     if not cfg.heaters:
         raise SystemExit("Keine Heizungen konfiguriert – HEATER_1_ADDRESS in .env setzen (oder heaters: in config.yaml)")
-    bridge = MqttBridge(cfg.mqtt, cfg.co_topic)
+    if cfg.transport == "mqtt":
+        from .mqtt import MqttBridge
+        bridge = MqttBridge(cfg.mqtt, cfg.co_topic)
+    else:
+        from .http_bridge import HttpBridge
+        bridge = HttpBridge(cfg.server.url, cfg.server.token, cfg.server.poll_wait_s, cfg.server.verify_tls)
     safety = Safety(cfg.safety)
     workers = [
         HeaterWorker(h.id, h.name, SunsterHeater(h.address, h.pin), safety, bridge.publish, cfg.poll_interval_s)

@@ -1,11 +1,11 @@
-# Mini-PC in der Werkstatt: heater-agent (Bluetooth <-> MQTT über WireGuard)
+# Mini-PC in der Werkstatt: heater-agent (Bluetooth <-> Server per HTTP, optional MQTT)
 # Konfiguration komplett über .env (cp .env.example .env) – wird nie eingecheckt.
 services:
   heater-agent:
     build: ../../agent
     restart: unless-stopped
     env_file: .env
-    # Host-Netz: erreicht den Server direkt über den WireGuard-Tunnel des Hosts
+    # Host-Netz: erreicht den Server direkt (z. B. über den WireGuard-Tunnel des Hosts)
     network_mode: host
     volumes:
       # Bluetooth läuft über BlueZ auf dem Host, angesprochen per System-D-Bus

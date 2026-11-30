@@ -1,21 +1,13 @@
-# Rootserver: MQTT-Broker (nur im WireGuard-Netz) + WebApp (nur localhost, davor dein Caddy)
+# Server: WebApp (+ optional MQTT-Broker)
+#
+# Standard (TRANSPORT=http): nur der Container "app".
+#   - Port APP_PORT  (127.0.0.1)   -> für deinen Reverse-Proxy (Caddy, HTTPS)
+#   - Port AGENT_PORT (AGENT_LISTEN) -> für den Werkstatt-PC, z. B. an die WireGuard-IP
+# Optional (TRANSPORT=mqtt): COMPOSE_PROFILES=mqtt in .env startet zusätzlich Mosquitto.
 services:
-  mosquitto:
-    image: eclipse-mosquitto:2
-    restart: unless-stopped
-    ports:
-      # NUR an die WireGuard-IP des Servers binden – nicht aus dem Internet erreichbar
-      - "${WG_IP:?WG_IP in .env setzen}:1883:1883"
-    volumes:
-      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
-      - ./mosquitto/acl:/mosquitto/config/acl:ro
-      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
-      - mosquitto-data:/mosquitto/data
-
   app:
     build: ../server
     restart: unless-stopped
-    depends_on: [mosquitto]
     env_file: .env
     environment:
       MQTT_HOST: mosquitto
@@ -24,8 +16,26 @@ services:
       DB_PATH: /data/heizung.db
     ports:
       - "127.0.0.1:${APP_PORT:-8080}:8000"
+      - "${AGENT_LISTEN:-127.0.0.1}:${AGENT_PORT:-8081}:8000"
     volumes:
       - app-data:/data
+    depends_on:
+      mosquitto:
+        condition: service_started
+        required: false
+
+  mosquitto:
+    profiles: ["mqtt"]
+    image: eclipse-mosquitto:2
+    restart: unless-stopped
+    ports:
+      # NUR an die WireGuard-IP binden – nicht aus dem Internet erreichbar
+      - "${WG_IP:-127.0.0.1}:1883:1883"
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - ./mosquitto/acl:/mosquitto/config/acl:ro
+      - ./mosquitto/passwd:/mosquitto/config/passwd:ro
+      - mosquitto-data:/mosquitto/data
 
 volumes:
   mosquitto-data:

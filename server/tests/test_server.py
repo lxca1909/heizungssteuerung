@@ -41,8 +41,8 @@ STATE = {"name": "Vorne", "connected": True, "status": {"on": False, "mode": "te
 
 @pytest.fixture
 def env(tmp_path):
-    settings = Settings(secret_key="x" * 40, users=f"luca:{hash_password(PW)}", db_path=str(tmp_path / "t.db"),
-                        cookie_secure=False)
+    settings = Settings(transport="mqtt", secret_key="x" * 40, users=f"luca:{hash_password(PW)}",
+                        db_path=str(tmp_path / "t.db"), cookie_secure=False)
     notifier = FakeNotifier()
     hub = Hub(Database(settings.db_path), notifier, "werkstatt", command_timeout_s=2)
     app = create_app(settings, hub, start_mqtt=False)

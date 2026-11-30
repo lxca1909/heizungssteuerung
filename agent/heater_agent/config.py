@@ -27,6 +27,15 @@ class MqttConfig:
 
 
 @dataclass
+class ServerConfig:
+    """HTTP-Verbindung zum Server (TRANSPORT=http, Standard)."""
+    url: str = ""
+    token: str = ""
+    poll_wait_s: float = 25.0
+    verify_tls: bool = True
+
+
+@dataclass
 class HeaterConfig:
     id: str
     address: str = ""
@@ -36,6 +45,8 @@ class HeaterConfig:
 
 @dataclass
 class Config:
+    transport: str = "http"  # "http" (Standard) oder "mqtt"
+    server: ServerConfig = field(default_factory=ServerConfig)
     mqtt: MqttConfig = field(default_factory=MqttConfig)
     heaters: list[HeaterConfig] = field(default_factory=list)
     safety: SafetyConfig = field(default_factory=SafetyConfig)
@@ -85,6 +96,7 @@ def _coerce(value: str, current: Any) -> Any:
 def _apply_env(raw: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
     """Umgebungsvariablen (z. B. aus .env) überschreiben die YAML-Werte.
 
+    TRANSPORT (http|mqtt), SERVER_URL, AGENT_TOKEN, SERVER_VERIFY_TLS
     MQTT_HOST, MQTT_PORT, MQTT_USER, MQTT_PASSWORD, TOPIC_PREFIX
     HEATER_<id>_ADDRESS, HEATER_<id>_PIN, HEATER_<id>_NAME
     POLL_INTERVAL_S, CO_TOPIC, SAFETY_<FELD> (z. B. SAFETY_MAX_RUNTIME_MIN)
@@ -95,6 +107,17 @@ def _apply_env(raw: dict[str, Any], env: Mapping[str, str]) -> dict[str, Any]:
         if env.get(var):
             mqtt[key] = int(env[var]) if key == "port" else env[var]
     raw["mqtt"] = mqtt
+
+    server = dict(raw.get("server") or {})
+    if env.get("SERVER_URL"):
+        server["url"] = env["SERVER_URL"]
+    if env.get("AGENT_TOKEN"):
+        server["token"] = env["AGENT_TOKEN"]
+    if env.get("SERVER_VERIFY_TLS"):
+        server["verify_tls"] = _coerce(env["SERVER_VERIFY_TLS"], True)
+    raw["server"] = server
+    if env.get("TRANSPORT"):
+        raw["transport"] = env["TRANSPORT"].strip().lower()
 
     heaters = {str(h["id"]): dict(h) for h in raw.get("heaters") or []}
     for var, value in env.items():
@@ -144,7 +167,16 @@ def load_config(path: str | Path | None = None, env: Mapping[str, str] | None = 
     if len(ids) != len(set(ids)):
         raise ValueError("Heizungs-IDs müssen eindeutig sein")
 
+    transport = raw.get("transport", "http")
+    if transport not in ("http", "mqtt"):
+        raise ValueError(f"TRANSPORT muss http oder mqtt sein, nicht {transport!r}")
+    server = _build(ServerConfig, raw.get("server"))
+    if transport == "http" and (not server.url or not server.token):
+        raise ValueError("Für TRANSPORT=http müssen SERVER_URL und AGENT_TOKEN gesetzt sein")
+
     return Config(
+        transport=transport,
+        server=server,
         mqtt=mqtt,
         heaters=heaters,
         safety=_build(SafetyConfig, raw.get("safety")),

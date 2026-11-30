@@ -12,6 +12,11 @@ def _env(name: str, default: str | None = None) -> str | None:
 
 @dataclass
 class Settings:
+    # Weg zum Werkstatt-PC: "http" (Standard, kein Broker nötig) oder "mqtt"
+    transport: str = field(default_factory=lambda: (_env("TRANSPORT", "http") or "http").lower())
+    # Gemeinsames Geheimnis mit dem Agenten (TRANSPORT=http)
+    agent_token: str = field(default_factory=lambda: _env("AGENT_TOKEN", ""))
+    agent_timeout_s: float = field(default_factory=lambda: float(_env("AGENT_TIMEOUT_S", "60")))
     mqtt_host: str = field(default_factory=lambda: _env("MQTT_HOST", "localhost"))
     mqtt_port: int = field(default_factory=lambda: int(_env("MQTT_PORT", "1883")))
     mqtt_user: str | None = field(default_factory=lambda: _env("MQTT_USER"))
@@ -40,5 +45,9 @@ class Settings:
     def validate(self) -> None:
         if len(self.secret_key) < 32:
             raise RuntimeError("SECRET_KEY fehlt oder ist zu kurz (mind. 32 Zeichen)")
+        if self.transport not in ("http", "mqtt"):
+            raise RuntimeError("TRANSPORT muss http oder mqtt sein")
+        if self.transport == "http" and len(self.agent_token) < 32:
+            raise RuntimeError("AGENT_TOKEN fehlt oder ist zu kurz (mind. 32 Zeichen) – nötig für TRANSPORT=http")
         if not self.user_hashes():
             raise RuntimeError("USERS ist leer – mindestens einen Benutzer anlegen (python -m app.hashpw)")

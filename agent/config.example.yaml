@@ -3,6 +3,14 @@
 # Geheimnisse (MQTT-Passwort, PINs) gehören in config.local.yaml (wird nicht eingecheckt)
 # oder in die Umgebungsvariable HEATER_MQTT_PASSWORD.
 
+# Weg zum Server: http (Standard) oder mqtt
+transport: http
+
+server:
+  url: http://10.8.0.1:8081   # über WireGuard; ohne VPN z. B. https://heizung.example.com
+  token: ""                   # AGENT_TOKEN aus der Server-.env (besser per Umgebungsvariable)
+
+# Nur für transport: mqtt
 mqtt:
   host: 10.8.0.1          # Rootserver im WireGuard-Netz
   port: 1883
@@ -21,7 +29,7 @@ heaters:
 
 poll_interval_s: 15
 
-# ESPHome-CO-Sensor (später), Wert in ppm als Text
+# Nur mit transport: mqtt – externer CO-Sensor (z. B. ESPHome), Wert in ppm als Text
 # co_topic: werkstatt-sensor/sensor/co/state
 
 safety:

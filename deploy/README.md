@@ -1,19 +1,31 @@
-# Deployment auf dem Rootserver
+# Deployment auf dem Server
 
-Hier laufen der MQTT-Broker (Mosquitto) und die WebApp. Der Broker ist nur über WireGuard erreichbar, die WebApp nur über deinen bestehenden Caddy.
+Auf dem Server läuft die WebApp, als Standard über HTTP ohne weitere Dienste. Davor steht dein Reverse-Proxy (z. B. Caddy) mit HTTPS.
+Optional kommt ein MQTT-Broker dazu (siehe unten).
+
+## Wie der Werkstatt-PC den Server erreicht
+
+Der Werkstatt-PC verbindet sich immer **selbst** zum Server. Er braucht weder offene Ports noch eine feste IP. Es gibt zwei Varianten:
+
+| Variante | `AGENT_LISTEN` (Server) | `SERVER_URL` (Werkstatt) |
+|---|---|---|
+| **Mit WireGuard** (empfohlen) | WireGuard-IP des Servers, z. B. `10.8.0.1` | `http://10.8.0.1:8081` |
+| **Ohne VPN** | `127.0.0.1` (Standard) | `https://heizung.example.com` |
+
+In beiden Fällen schützt ein geheimer Token (`AGENT_TOKEN`) die Agent-Schnittstelle. Bei der WireGuard-Variante kannst du sie im Caddyfile zusätzlich vor dem Internet verstecken (`respond /agent/* 404`).
 
 ## 1. Repo holen und einrichten
 
 ```bash
-git clone git@github.com:lxca1909/heizungssteuerung.git
+git clone https://github.com/lxca1909/heizungssteuerung.git
 cd heizungssteuerung/deploy
 ./setup.sh
 ```
 
 `setup.sh` erledigt Folgendes:
 - legt `.env` an,
-- erzeugt `SECRET_KEY` und die MQTT-Passwörter,
-- gibt **einmalig** das MQTT-Passwort für den Werkstatt-PC aus. Bitte notieren.
+- erzeugt `SECRET_KEY` und `AGENT_TOKEN`,
+- zeigt an, was in die `.env` des Werkstatt-PCs gehört.
 
 ## 2. Login für die WebApp anlegen
 
@@ -21,12 +33,13 @@ cd heizungssteuerung/deploy
 docker compose build app
 docker compose run --rm --no-deps app python -m app.hashpw <name>
 ```
-Die ausgegebene Zeile `USERS=<name>:scrypt.…` in `.env` eintragen. Für mehrere Benutzer die Einträge mit Komma trennen.
+Die ausgegebene Zeile `USERS=<name>:scrypt.…` in `.env` eintragen. Mehrere Benutzer trennst du mit Komma.
 
 ## 3. `.env` prüfen
 
-- `WG_IP`: die WireGuard-IP des Servers, zum Beispiel `10.8.0.1` (`ip -4 addr show wg0`).
-- `NTFY_URL` (optional): Push aufs Handy über die ntfy-App, zum Beispiel `https://ntfy.sh/<langes-zufälliges-wort>`.
+- **`AGENT_LISTEN`:** siehe Tabelle oben. Die WireGuard-IP findest du mit `ip -4 addr show wg0`.
+- **`PUBLIC_URL`:** die Adresse deiner WebApp.
+- **`NTFY_URL`** (optional): Push aufs Handy über die ntfy-App, zum Beispiel `https://ntfy.sh/<langes-zufälliges-wort>`.
   Das Thema ist öffentlich lesbar, wenn man den Namen kennt. Deshalb einen langen Zufallsnamen wählen oder ntfy selbst hosten.
 
 ## 4. Starten
@@ -34,30 +47,43 @@ Die ausgegebene Zeile `USERS=<name>:scrypt.…` in `.env` eintragen. Für mehrer
 ```bash
 docker compose up -d --build
 docker compose logs -f
+curl -s 127.0.0.1:8080/healthz      # {"ok":true,"transport":"http",...,"agent":null}
 ```
+`agent` wird `true`, sobald sich der Werkstatt-PC meldet.
 
-Hinweis: Der Broker bindet sich an `WG_IP`. WireGuard muss also vor Docker oben sein. Falls der Container nach einem Neustart nicht startet, hilft `docker compose up -d`. Eine dauerhafte Lösung ist, `docker.service` nach `wg-quick@wg0.service` starten zu lassen.
+Bindest du `AGENT_LISTEN` an die WireGuard-IP, muss WireGuard vor Docker laufen. Sonst kann Docker den Port nicht öffnen. Dauerhaft lässt sich das so regeln:
+```bash
+sudo systemctl edit docker
+# [Unit]
+# After=wg-quick@wg0.service
+# Wants=wg-quick@wg0.service
+```
 
 ## 5. Caddy
 
-Den Block aus `Caddyfile.snippet` in deinen Caddyfile übernehmen. Dann im DNS einen A/AAAA-Eintrag für `heizung.example.com` anlegen und Caddy neu laden.
+Den Block aus `Caddyfile.snippet` in deinen Caddyfile übernehmen, die Domain anpassen und Caddy neu laden.
 
 ## 6. Werkstatt-PC verbinden
 
-Auf dem Werkstatt-PC (siehe `agent/README.md`) in `agent/config.yaml` als MQTT-Host die WireGuard-IP des Servers eintragen.
-In `agent/config.local.yaml` kommen die Zugangsdaten:
-```yaml
-mqtt:
-  username: werkstatt
-  password: "<Passwort aus setup.sh>"
+Siehe `deploy/werkstatt/README.md`. In die `.env` des Werkstatt-PCs kommen `SERVER_URL` und `AGENT_TOKEN`.
+
+## Optional: MQTT statt HTTP
+
+Wer schon einen MQTT-Broker nutzt oder Sensoren (z. B. ESPHome) einbinden will:
+```bash
+./setup.sh --mqtt          # setzt TRANSPORT=mqtt und COMPOSE_PROFILES=mqtt, erzeugt Broker-Zugänge
+# WG_IP in .env setzen (darauf lauscht der Broker), dann:
+docker compose up -d --build
 ```
+Auf dem Werkstatt-PC dann `TRANSPORT=mqtt` und `MQTT_*` statt `SERVER_URL`/`AGENT_TOKEN` setzen.
 
 ## Ports im Überblick
 
 | Dienst | Erreichbar über |
 |---|---|
-| MQTT 1883 | nur `WG_IP` (WireGuard) |
-| WebApp 8080 | nur `127.0.0.1`, davor Caddy mit HTTPS |
+| WebApp | `127.0.0.1:APP_PORT` (8080), davor Caddy mit HTTPS |
+| Agent-Schnittstelle | `AGENT_LISTEN:AGENT_PORT` (8081), mit Token |
+| MQTT (nur `--mqtt`) | `WG_IP:1883`, mit Passwort |
 
 ## Backup
 

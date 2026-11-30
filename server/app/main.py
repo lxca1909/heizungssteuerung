@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import json
+import re
 import logging
 import time
 from pathlib import Path
@@ -37,6 +39,14 @@ class StartRequest(BaseModel):
     minutes: int = Field(default=120, ge=5, le=240)
 
 
+class AgentPublish(BaseModel):
+    topic: str = Field(max_length=100)
+    payload: Any
+
+
+AGENT_TOPIC = re.compile(r"^(heater/[A-Za-z0-9_-]{1,32}/(state|ack)|alarm)$")
+
+
 class ExtendRequest(BaseModel):
     minutes: int = Field(default=60, ge=15, le=240)
 
@@ -47,15 +57,19 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, start_m
     users = settings.user_hashes()
     db = hub.db if hub else Database(settings.db_path)
     hub = hub or Hub(db, Notifier(settings.ntfy_url, settings.ntfy_token, settings.public_url), settings.topic_prefix,
-                     settings.command_timeout_s)
+                     settings.command_timeout_s, transport=settings.transport,
+                     agent_timeout_s=settings.agent_timeout_s)
     limiter = LoginLimiter()
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         tasks = []
         if start_mqtt:
-            tasks.append(asyncio.create_task(
-                hub.run(settings.mqtt_host, settings.mqtt_port, settings.mqtt_user, settings.mqtt_password)))
+            if hub.transport == "mqtt":
+                tasks.append(asyncio.create_task(
+                    hub.run(settings.mqtt_host, settings.mqtt_port, settings.mqtt_user, settings.mqtt_password)))
+            else:
+                tasks.append(asyncio.create_task(hub.watch_agent()))
             tasks.append(asyncio.create_task(_prune_daily(db)))
         yield
         for t in tasks:
@@ -185,9 +199,31 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, start_m
     async def stop(heater_id: str, name: str = Depends(user)) -> dict[str, Any]:
         return await run_command(name, heater_id, {"action": "stop"})
 
+    # ------------------------------------------------- Agent (TRANSPORT=http)
+    def agent_auth(request: Request) -> None:
+        if hub.transport != "http":
+            raise HTTPException(404, "Nicht aktiv (TRANSPORT=mqtt)")
+        auth = request.headers.get("authorization", "")
+        token = auth[7:] if auth.lower().startswith("bearer ") else ""
+        if not token or not hmac.compare_digest(token.encode(), settings.agent_token.encode()):
+            log.warning("Agent-Anfrage mit falschem Token von %s", client_ip(request))
+            raise HTTPException(401, "Falscher Token")
+
+    @app.post("/agent/publish", dependencies=[Depends(agent_auth)])
+    async def agent_publish(body: AgentPublish) -> dict[str, bool]:
+        if not AGENT_TOPIC.match(body.topic):
+            raise HTTPException(422, "Unbekanntes Thema")
+        await hub.agent_publish(body.topic, body.payload)
+        return {"ok": True}
+
+    @app.get("/agent/commands", dependencies=[Depends(agent_auth)])
+    async def agent_commands(request: Request, wait: float = 25) -> dict[str, Any]:
+        return {"commands": await hub.agent_poll(max(0.0, min(wait, 55.0)), request.is_disconnected)}
+
     @app.get("/healthz")
     async def healthz() -> dict[str, Any]:
-        return {"ok": True, "broker": hub.broker_connected, "agent": hub.agent_online}
+        return {"ok": True, "transport": hub.transport,
+                "broker": hub.broker_connected if hub.transport == "mqtt" else None, "agent": hub.agent_online}
 
     app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")
     return app

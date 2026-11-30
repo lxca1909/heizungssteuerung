@@ -6,6 +6,10 @@ heizung.example.com {
 		# Live-Updates (Server-Sent Events) nicht puffern
 		flush_interval -1
 	}
+	# Nur wenn der Werkstatt-PC über WireGuard (AGENT_LISTEN) verbunden ist:
+	# Agent-Schnittstelle nicht öffentlich anbieten.
+	# respond /agent/* 404
+
 	header {
 		Strict-Transport-Security "max-age=31536000"
 		X-Content-Type-Options nosniff
