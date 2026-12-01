@@ -7,7 +7,7 @@
   <title>Werkstatt-Heizung</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -32,6 +32,7 @@
 
     <main class="content">
       <div id="banner" class="banner" hidden></div>
+      <nav id="overview" class="overview" hidden aria-label="Übersicht"></nav>
 
       <section id="heaters" class="heaters"></section>
 
@@ -46,6 +47,18 @@
         </div>
         <div id="chart" class="chart"></div>
         <div id="legend" class="legend"></div>
+      </section>
+
+      <section class="card" id="push-card">
+        <div class="card-head">
+          <h2>Benachrichtigungen</h2>
+          <span id="push-pill" class="pill">…</span>
+        </div>
+        <p id="push-hint" class="muted push-hint"></p>
+        <div class="push-row">
+          <button id="push-toggle" class="btn">Auf diesem Gerät aktivieren</button>
+          <button id="push-test" class="btn ghost" hidden>Test senden</button>
+        </div>
       </section>
 
       <section class="card">
@@ -65,15 +78,36 @@
       </div>
       <div class="metrics">
         <div><span class="m-label">Raum</span><span class="m-value h-room">–</span></div>
-        <div><span class="m-label">Modus</span><span class="m-value h-mode">–</span></div>
-        <div><span class="m-label">Stufe</span><span class="m-value h-gear">–</span></div>
+        <div><span class="m-label">Leistung</span><span class="m-value h-gear">–</span></div>
         <div><span class="m-label">Gehäuse</span><span class="m-value h-case">–</span></div>
-        <div><span class="m-label">Aus in</span><span class="m-value h-remaining">–</span></div>
         <div><span class="m-label">Spannung</span><span class="m-value h-voltage">–</span></div>
       </div>
       <p class="h-note muted"></p>
+
+      <div class="mode-tabs" role="radiogroup" aria-label="Betriebsart">
+        <button class="tab" role="radio" data-mode="temperatur">Temperatur</button>
+        <button class="tab" role="radio" data-mode="vollgas">Vollgas</button>
+        <button class="tab" role="radio" data-mode="lueften">Lüften</button>
+      </div>
+      <div class="mode-panel">
+        <div class="stepper" data-for="temperatur">
+          <button class="btn step" data-delta="-1" aria-label="kälter">−</button>
+          <span class="step-value h-temp-val">20 °C</span>
+          <button class="btn step" data-delta="1" aria-label="wärmer">+</button>
+        </div>
+        <div class="stepper" data-for="vollgas">
+          <span class="step-value">Volle Leistung</span>
+        </div>
+        <div class="stepper" data-for="lueften">
+          <button class="btn step" data-delta="-1" aria-label="langsamer">−</button>
+          <span class="step-value h-fan-val">Stufe 5</span>
+          <button class="btn step" data-delta="1" aria-label="schneller">+</button>
+        </div>
+        <p class="mode-hint muted h-mode-hint"></p>
+      </div>
+
       <div class="controls">
-        <label class="inline">Laufzeit
+        <label class="inline h-runtime">Laufzeit
           <select class="h-minutes">
             <option value="30">30 min</option>
             <option value="60">1 h</option>
@@ -82,27 +116,13 @@
             <option value="240">4 h</option>
           </select>
         </label>
-        <button class="btn primary h-vollgas">Vollgas</button>
-        <div class="temp-row">
-          <input class="h-temp" type="number" min="8" max="36" value="20" inputmode="numeric" aria-label="Solltemperatur">
-          <span>°C</span>
-          <button class="btn h-tempstart">Temperatur</button>
-        </div>
-        <div class="fan-row" hidden>
-          <select class="h-fanlevel" aria-label="Lüfterstufe">
-            <option value="1">Stufe 1</option><option value="2">Stufe 2</option><option value="3">Stufe 3</option>
-            <option value="4">Stufe 4</option><option value="5" selected>Stufe 5</option><option value="6">Stufe 6</option>
-            <option value="7">Stufe 7</option><option value="8">Stufe 8</option><option value="9">Stufe 9</option>
-            <option value="10">Stufe 10</option>
-          </select>
-          <button class="btn h-fan">Lüften</button>
-        </div>
         <div class="extend-row" hidden>
           <span class="muted">Verlängern</span>
           <button class="btn h-extend" data-min="60">+1 h</button>
           <button class="btn h-extend" data-min="120">+2 h</button>
         </div>
-        <button class="btn danger h-stop">Ausschalten</button>
+        <button class="btn primary h-apply">Einschalten</button>
+        <button class="btn danger h-stop" hidden>Ausschalten</button>
       </div>
     </article>
   </template>

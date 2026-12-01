@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import httpx
 
@@ -13,12 +14,24 @@ TAGS = {"critical": "rotating_light", "error": "warning", "reminder": "alarm_clo
 
 
 class Notifier:
-    def __init__(self, url: str | None, token: str | None = None, public_url: str | None = None) -> None:
+    """Verschickt Benachrichtigungen per Web Push (WebApp) und/oder ntfy."""
+
+    def __init__(self, url: str | None, token: str | None = None, public_url: str | None = None,
+                 webpush: Any = None) -> None:
         self.url = url
         self.token = token
         self.public_url = public_url
+        self.webpush = webpush
 
-    async def send(self, title: str, message: str, level: str = "info") -> None:
+    async def send(self, title: str, message: str, level: str = "info", heater: str | None = None) -> None:
+        if self.webpush is not None:
+            try:
+                await self.webpush.send(title, message, level, heater)
+            except Exception as err:  # noqa: BLE001
+                log.warning("Web Push fehlgeschlagen: %s", err)
+        await self._send_ntfy(title, message, level)
+
+    async def _send_ntfy(self, title: str, message: str, level: str) -> None:
         if not self.url:
             return
         headers = {

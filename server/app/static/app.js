@@ -63,6 +63,7 @@ async function startApp() {
   $("#app-view").hidden = false;
   connectEvents();
   loadHistory();
+  initPush();
 }
 
 function connectEvents() {
@@ -132,25 +133,51 @@ function renderEvents() {
 }
 
 // -------------------------------------------------------------- Heizung
+const MODES = {
+  temperatur: { label: "Temperatur", min: 8, max: 36, def: 20,
+    hint: "Die Heizung regelt ihre Leistung selbst, bis die Raumtemperatur erreicht ist." },
+  vollgas: { label: "Vollgas", hint: "Volle Heizleistung – hier gibt es nichts einzustellen." },
+  lueften: { label: "Lüften", min: 1, max: 10, def: 5,
+    hint: "Nur Gebläse, Brenner aus. Eingestellt wird die Lüftergeschwindigkeit." },
+};
+
 function card(id) {
   if (state.cards[id]) return state.cards[id];
   const el = $("#heater-tpl").content.firstElementChild.cloneNode(true);
-  const minutes = () => Number($(".h-minutes", el).value);
-  $(".h-vollgas", el).onclick = () => command(id, "start", { mode: "vollgas", minutes: minutes() }, el);
-  $(".h-tempstart", el).onclick = () => {
-    const temp = Number($(".h-temp", el).value);
-    if (!(temp >= 8 && temp <= 36)) return toast("Temperatur zwischen 8 und 36 °C", true);
-    command(id, "start", { mode: "temperatur", temp, minutes: minutes() }, el);
+  el.dataset.id = id;
+  el.id = "heater-" + id;
+  // Auswahl im Formular (wie am Bedienteil): Modus + ein Wert je Modus
+  el._ui = { mode: null, temp: MODES.temperatur.def, fan: MODES.lueften.def, dirty: false };
+
+  el.querySelectorAll(".tab").forEach((tab) => {
+    tab.onclick = () => { el._ui.mode = tab.dataset.mode; el._ui.dirty = true; renderHeater(state.heaters[id]); };
+  });
+  el.querySelectorAll(".stepper[data-for] .step").forEach((b) => {
+    b.onclick = () => {
+      const mode = b.closest(".stepper").dataset.for;
+      const key = mode === "temperatur" ? "temp" : "fan";
+      const m = MODES[mode];
+      el._ui[key] = Math.min(m.max, Math.max(m.min, el._ui[key] + Number(b.dataset.delta)));
+      el._ui.dirty = true;
+      renderHeater(state.heaters[id]);
+    };
+  });
+  $(".h-apply", el).onclick = () => {
+    const h = state.heaters[id], s = h && h.status, ui = el._ui;
+    const running = !!(s && s.on);
+    // Läuft die Heizung schon, behält ein Moduswechsel die Restlaufzeit
+    const minutes = running && h.remaining_min ? Math.max(5, Math.ceil(h.remaining_min)) : Number($(".h-minutes", el).value);
+    const body = { mode: ui.mode, minutes };
+    if (ui.mode === "temperatur") body.temp = ui.temp;
+    if (ui.mode === "lueften") body.level = ui.fan;
+    command(id, "start", body, el);
   };
-  $(".h-fan", el).onclick = () =>
-    command(id, "start", { mode: "lueften", level: Number($(".h-fanlevel", el).value), minutes: minutes() }, el);
   el.querySelectorAll(".h-extend").forEach((b) => {
     b.onclick = () => command(id, "extend", { minutes: Number(b.dataset.min) }, el);
   });
   $(".h-stop", el).onclick = () => {
     if (confirm("Heizung ausschalten?")) command(id, "stop", null, el);
   };
-  el.dataset.id = id;
   const list = $("#heaters");
   list.append(el);
   [...list.children].sort((a, b) => a.dataset.id.localeCompare(b.dataset.id)).forEach((c) => list.append(c));
@@ -158,52 +185,118 @@ function card(id) {
   return el;
 }
 
-function renderHeater(h) {
-  const el = card(h.id);
+function heaterBadge(h) {
   const s = h.status;
-  const now = Date.now() / 1000;
-  const stale = !h.ts || now - h.ts > STALE_S || state.agentOnline === false;
-  $(".h-name", el).textContent = h.name || "Heizung " + h.id;
-
-  const badge = $(".h-badge", el);
-  let label = "Aus", cls = "pill";
-  if (!h.connected || !s) { label = "Nicht verbunden"; cls = "pill bad"; }
-  else if (s.error_code) { label = "Fehler " + s.error_code; cls = "pill bad"; }
+  const stale = !h.ts || Date.now() / 1000 - h.ts > STALE_S || state.agentOnline === false;
+  let label = "Aus", cls = "";
+  if (!h.connected || !s) { label = "Nicht verbunden"; cls = "bad"; }
+  else if (s.error_code) { label = "Fehler " + s.error_code; cls = "bad"; }
   else if (s.on) {
     label = s.mode === "lueften" ? "Lüftet" : s.phase === "zuendung" ? "Zündet" : s.phase === "selbsttest" ? "Startet" : "Heizt";
-    cls = "pill heat";
-  }
-  else if (s.cooling_down) { label = "Kühlt ab"; cls = "pill warn"; }
-  if (stale) { label += " (veraltet)"; }
-  badge.textContent = label;
-  badge.className = cls + " h-badge";
+    cls = "heat";
+  } else if (s.cooling_down) { label = "Kühlt ab"; cls = "warn"; }
+  return { label: stale ? label + " (veraltet)" : label, cls };
+}
+
+function renderHeater(h) {
+  if (!h) return;
+  const el = card(h.id);
+  const s = h.status, ui = el._ui;
+  const busy = el.dataset.busy === "1";
+  const online = state.agentOnline !== false && h.connected && !!s;
+  const running = !!(online && s.on);
+  $(".h-name", el).textContent = h.name || "Heizung " + h.id;
+
+  const b = heaterBadge(h);
+  const badge = $(".h-badge", el);
+  badge.textContent = b.label;
+  badge.className = "pill h-badge " + b.cls;
 
   const fmt = (v, unit, digits = 0) => (v === null || v === undefined ? "–" : Number(v).toFixed(digits) + unit);
   $(".h-room", el).textContent = s ? fmt(s.room_temp, " °C") : "–";
-  $(".h-mode", el).textContent = !s ? "–"
-    : s.mode === "vollgas" ? "Vollgas"
-    : s.mode === "temperatur" ? `${s.set_temp} °C`
-    : s.mode === "lueften" ? "Lüften" : s.mode;
-  $(".h-gear", el).textContent = s && s.on && s.gear != null ? `${s.gear} / 10` : "–";
+  $(".h-gear", el).textContent = running && s.gear != null ? `${s.gear} / 10` : "–";
   $(".h-case", el).textContent = s ? fmt(s.case_temp, " °C") : "–";
   $(".h-voltage", el).textContent = s ? fmt(s.voltage, " V", 1) : "–";
-  $(".h-remaining", el).textContent = s && s.on && h.remaining_min != null ? fmtMinutes(h.remaining_min) : "–";
+
+  // Auswahl mit dem Ist-Zustand abgleichen, solange der Nutzer nichts verändert hat
+  if (s && (!ui.dirty || !ui.mode)) {
+    if (MODES[s.mode]) ui.mode = s.mode;
+    if (s.set_temp != null) ui.temp = s.set_temp;
+    if (s.fan_level != null) ui.fan = s.fan_level;
+    ui.mode = ui.mode || "temperatur";
+  }
+  ui.mode = ui.mode || "temperatur";
 
   let note = "";
   if (h.last_error) note = "Verbindung: " + h.last_error;
-  else if (s && s.on && h.off_at) note = "Schaltet automatisch aus um " + new Date(h.off_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
-  else if (h.last_seen) note = "Zuletzt aktualisiert " + new Date(h.last_seen * 1000).toLocaleTimeString("de-DE");
+  else if (running && h.off_at) {
+    const off = new Date(h.off_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+    note = `Läuft noch ${fmtMinutes(h.remaining_min)} · aus um ${off}`;
+  } else if (s && s.cooling_down) note = "Kühlt ab – in ein paar Minuten wieder startbereit";
+  else if (s && !s.on && MODES[s.mode]) {
+    note = "Aus · zuletzt " + (s.mode === "temperatur" ? `Temperatur ${s.set_temp} °C`
+      : s.mode === "lueften" ? `Lüften Stufe ${s.fan_level}` : "Vollgas");
+  }
   $(".h-note", el).textContent = note;
 
-  const canStart = h.connected && !!s && state.agentOnline !== false && !s.cooling_down;
-  $(".h-vollgas", el).disabled = !canStart || el.dataset.busy === "1";
-  $(".h-tempstart", el).disabled = !canStart || el.dataset.busy === "1";
-  const running = !!(h.connected && s && s.on);
-  $(".h-stop", el).disabled = !running || el.dataset.busy === "1";
+  // Betriebsart-Auswahl
+  el.querySelectorAll(".tab").forEach((tab) => {
+    const m = tab.dataset.mode;
+    tab.setAttribute("aria-checked", String(m === ui.mode));
+    tab.classList.toggle("running", running && s.mode === m);
+    tab.disabled = busy;
+  });
+  el.querySelectorAll(".stepper").forEach((st) => st.classList.toggle("show", st.dataset.for === ui.mode));
+  $(".h-temp-val", el).textContent = `${ui.temp} °C`;
+  $(".h-fan-val", el).textContent = `Stufe ${ui.fan}`;
+  el.querySelectorAll(".stepper .step").forEach((bt) => (bt.disabled = busy));
+  let hint = MODES[ui.mode].hint;
+  if (ui.mode === "lueften" && !running) hint += " Lüften lässt sich nur bei laufender Heizung wählen.";
+  $(".h-mode-hint", el).textContent = hint;
+
+  // Haupt-Button: Einschalten / Übernehmen
+  const same = running && s.mode === ui.mode
+    && (ui.mode !== "temperatur" || s.set_temp === ui.temp) && (ui.mode !== "lueften" || s.fan_level === ui.fan);
+  const apply = $(".h-apply", el);
+  if (running) {
+    apply.textContent = same ? `${MODES[ui.mode].label} läuft` : "Übernehmen";
+    apply.disabled = same || busy;
+  } else {
+    apply.textContent = "Einschalten";
+    apply.disabled = busy || !online || s.cooling_down || ui.mode === "lueften";
+  }
+  $(".h-runtime", el).hidden = running;
   $(".extend-row", el).hidden = !running;
-  $(".fan-row", el).hidden = !running;
-  $(".h-fan", el).disabled = el.dataset.busy === "1" || state.agentOnline === false;
-  el.querySelectorAll(".h-extend").forEach((b) => (b.disabled = el.dataset.busy === "1" || state.agentOnline === false));
+  el.querySelectorAll(".h-extend").forEach((bt) => (bt.disabled = busy || !online));
+  const stop = $(".h-stop", el);
+  stop.hidden = !running;
+  stop.disabled = busy;
+
+  renderOverview();
+}
+
+function renderOverview() {
+  const nav = $("#overview");
+  const heaters = Object.values(state.heaters).sort((a, b) => a.id.localeCompare(b.id));
+  nav.hidden = heaters.length < 2;
+  if (nav.hidden) return;
+  nav.replaceChildren(...heaters.map((h) => {
+    const b = heaterBadge(h);
+    const chip = document.createElement("button");
+    chip.className = "ov-chip";
+    const dot = document.createElement("i");
+    dot.className = "ov-dot " + b.cls;
+    const text = document.createElement("div");
+    const name = document.createElement("b");
+    name.textContent = h.name || "Heizung " + h.id;
+    const sub = document.createElement("span");
+    const room = h.status && h.status.room_temp != null ? ` · ${Math.round(h.status.room_temp)} °C` : "";
+    sub.textContent = b.label + room;
+    text.append(name, sub);
+    chip.append(dot, text);
+    chip.onclick = () => document.getElementById("heater-" + h.id).scrollIntoView({ behavior: "smooth", block: "start" });
+    return chip;
+  }));
 }
 
 function fmtMinutes(m) {
@@ -222,6 +315,7 @@ async function command(id, action, body, el) {
     toast(ex.message, true);
   } finally {
     el.dataset.busy = "";
+    el._ui.dirty = false; // danach wieder dem Ist-Zustand folgen
     renderHeater(state.heaters[id]);
   }
 }
@@ -286,6 +380,112 @@ function escapeHtml(s) {
 
 // Restlaufzeit/„veraltet“ regelmäßig neu berechnen
 setInterval(() => Object.values(state.heaters).forEach(renderHeater), 30_000);
+
+// ----------------------------------------------------------- Web Push
+const pushSupported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+const isStandalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
+
+function b64ToBytes(b64) {
+  const s = atob((b64 + "=".repeat((4 - (b64.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(s, (c) => c.charCodeAt(0));
+}
+
+async function currentSubscription() {
+  const reg = await navigator.serviceWorker.ready;
+  return reg.pushManager.getSubscription();
+}
+
+async function renderPush() {
+  const pill = $("#push-pill"), hint = $("#push-hint"), btn = $("#push-toggle"), test = $("#push-test");
+  const set = (label, cls, text, btnText, showTest, disabled = false) => {
+    pill.textContent = label; pill.className = "pill " + cls; hint.textContent = text;
+    btn.textContent = btnText; btn.disabled = disabled; test.hidden = !showTest;
+  };
+  if (!pushSupported) {
+    if (isIOS && !isStandalone) {
+      return set("nicht verfügbar", "", "Auf dem iPhone zuerst über „Teilen → Zum Home-Bildschirm“ installieren und die App von dort öffnen.", "Aktivieren", false, true);
+    }
+    return set("nicht verfügbar", "", "Dieser Browser unterstützt keine Push-Benachrichtigungen.", "Aktivieren", false, true);
+  }
+  if (Notification.permission === "denied") {
+    return set("blockiert", "bad", "Benachrichtigungen sind für diese Seite in den Browser-Einstellungen blockiert.", "Aktivieren", false, true);
+  }
+  const sub = await currentSubscription();
+  if (sub && Notification.permission === "granted") {
+    set("aktiv", "ok", "Dieses Gerät bekommt Alarme, Offline-Meldungen und die Erinnerung vor der Abschaltung.", "Deaktivieren", true);
+  } else {
+    set("aus", "", "Alarme und Erinnerungen direkt auf dieses Gerät schicken.", "Auf diesem Gerät aktivieren", false);
+  }
+}
+
+async function enablePush() {
+  if ((await Notification.requestPermission()) !== "granted") throw new Error("Benachrichtigungen wurden nicht erlaubt");
+  const { key } = await api("/api/push/key");
+  if (!key) throw new Error("Web Push ist auf dem Server nicht eingerichtet (PUBLIC_URL)");
+  const reg = await navigator.serviceWorker.ready;
+  const old = await reg.pushManager.getSubscription();
+  if (old) await old.unsubscribe(); // frisch abonnieren (z. B. falls sich der Server-Schlüssel geändert hat)
+  // Hängt der Push-Dienst des Browsers (Google/Apple/Mozilla), nicht ewig warten.
+  const sub = await Promise.race([
+    reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(key) }),
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error("Push-Dienst des Browsers antwortet nicht – später erneut versuchen")), 20000),
+    ),
+  ]);
+  await api("/api/push/subscribe", { method: "POST", body: sub.toJSON() });
+}
+
+async function disablePush() {
+  const sub = await currentSubscription();
+  if (sub) {
+    await api("/api/push/unsubscribe", { method: "POST", body: { endpoint: sub.endpoint } }).catch(() => {});
+    await sub.unsubscribe();
+  }
+}
+
+async function initPush() {
+  if (!pushSupported) return renderPush();
+  try {
+    await navigator.serviceWorker.register("sw.js");
+    // Bestehendes Abo dem Server erneut mitteilen (z. B. nach Server-Neuinstallation)
+    const sub = await currentSubscription();
+    if (sub && Notification.permission === "granted") {
+      await api("/api/push/subscribe", { method: "POST", body: sub.toJSON() }).catch(() => {});
+    }
+  } catch (ex) {
+    console.warn("Service Worker:", ex);
+  }
+  renderPush();
+}
+
+$("#push-toggle").addEventListener("click", async () => {
+  const btn = $("#push-toggle");
+  btn.disabled = true;
+  try {
+    if ((await currentSubscription()) && Notification.permission === "granted") {
+      await disablePush();
+      toast("Benachrichtigungen auf diesem Gerät deaktiviert");
+    } else {
+      await enablePush();
+      toast("Benachrichtigungen aktiviert");
+    }
+  } catch (ex) {
+    toast(ex.message, true);
+  } finally {
+    btn.disabled = false;
+    renderPush();
+  }
+});
+
+$("#push-test").addEventListener("click", async () => {
+  try {
+    const r = await api("/api/push/test", { method: "POST" });
+    toast(r.ok ? "Test gesendet – kommt gleich an" : "Kein Gerät erreicht", !r.ok);
+  } catch (ex) {
+    toast(ex.message, true);
+  }
+});
 
 // ---------------------------------------------------------------- Start
 api("/api/me").then(startApp).catch(() => showLogin());

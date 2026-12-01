@@ -38,8 +38,8 @@ Die ausgegebene Zeile `USERS=<name>:scrypt.…` in `.env` eintragen. Mehrere Ben
 ## 3. `.env` prüfen
 
 - **`AGENT_LISTEN`:** siehe Tabelle oben. Die WireGuard-IP findest du mit `ip -4 addr show wg0`.
-- **`PUBLIC_URL`:** die Adresse deiner WebApp.
-- **`NTFY_URL`** (optional): Push aufs Handy über die ntfy-App, zum Beispiel `https://ntfy.sh/<langes-zufälliges-wort>`.
+- **`PUBLIC_URL`:** die Adresse deiner WebApp (`https://…`). Sie ist auch nötig für die **Push-Benachrichtigungen**: Der Server erzeugt beim ersten Start selbst ein Schlüsselpaar (`vapid_private.pem` im Daten-Volume). Danach aktivierst du die Benachrichtigungen in der WebApp unter „Benachrichtigungen“ pro Gerät. **iPhone:** vorher über „Teilen → Zum Home-Bildschirm“ installieren und von dort öffnen.
+- **`NTFY_URL`** (optional, zusätzlich): Push über die ntfy-App, zum Beispiel `https://ntfy.sh/<langes-zufälliges-wort>`.
   Das Thema ist öffentlich lesbar, wenn man den Namen kennt. Deshalb einen langen Zufallsnamen wählen oder ntfy selbst hosten.
 
 ## 4. Starten

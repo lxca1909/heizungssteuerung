@@ -15,6 +15,9 @@ CREATE INDEX IF NOT EXISTS samples_ts ON samples(ts);
 CREATE TABLE IF NOT EXISTS alarms (
     ts REAL NOT NULL, level TEXT, heater TEXT, message TEXT
 );
+CREATE TABLE IF NOT EXISTS push_subs (
+    endpoint TEXT PRIMARY KEY, p256dh TEXT NOT NULL, auth TEXT NOT NULL, user TEXT, created REAL
+);
 CREATE TABLE IF NOT EXISTS commands (
     ts REAL NOT NULL, user TEXT, heater TEXT, action TEXT, params TEXT, ok INTEGER, message TEXT
 );
@@ -67,6 +70,17 @@ class Database:
 
     def recent_commands(self, limit: int = 20) -> list[dict[str, Any]]:
         return self._query("SELECT * FROM commands ORDER BY ts DESC LIMIT ?", (limit,))
+
+    def add_push_subscription(self, endpoint: str, p256dh: str, auth: str, user: str) -> None:
+        self._exec("INSERT OR REPLACE INTO push_subs VALUES (?,?,?,?,?)", (endpoint, p256dh, auth, user, time.time()))
+
+    def remove_push_subscription(self, endpoint: str) -> None:
+        self._exec("DELETE FROM push_subs WHERE endpoint = ?", (endpoint,))
+
+    def push_subscriptions(self, user: str | None = None) -> list[dict[str, Any]]:
+        if user is None:
+            return self._query("SELECT * FROM push_subs")
+        return self._query("SELECT * FROM push_subs WHERE user = ?", (user,))
 
     def prune(self, keep_days: int = 90) -> None:
         cutoff = time.time() - keep_days * 86400

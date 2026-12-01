@@ -17,7 +17,7 @@ class FakeNotifier:
     def __init__(self):
         self.sent = []
 
-    async def send(self, title, message, level="info"):
+    async def send(self, title, message, level="info", heater=None):
         self.sent.append((title, message, level))
 
 

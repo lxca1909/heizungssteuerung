@@ -151,7 +151,7 @@ class Hub:
         self._broadcast({"type": "alarm", "data": alarm})
         await asyncio.to_thread(self.db.add_alarm, alarm)
         name = alarm.get("name") or ("Heizung " + alarm["heater"] if alarm.get("heater") else "Werkstatt")
-        await self.notifier.send(name, alarm.get("message", ""), alarm.get("level", "info"))
+        await self.notifier.send(name, alarm.get("message", ""), alarm.get("level", "info"), alarm.get("heater"))
 
     # ----------------------------------------------------------- Befehle
     async def send_command(self, heater_id: str, cmd: dict[str, Any]) -> dict[str, Any]:

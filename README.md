@@ -8,12 +8,12 @@ Gebaut für eine Motorradwerkstatt mit zwei Heizungen. Ein Mini-PC in der Werkst
 
 ## Funktionen
 
-- **Steuern von überall:** Vollgas, Temperaturbetrieb (8–36 °C), Lüften (Stufe 1–10) und Aus.
+- **Steuern von überall, wie am Bedienteil:** Betriebsart wählen (Temperatur 8–36 °C, Vollgas, Lüften Stufe 1–10), einschalten, im Betrieb umstellen, ausschalten.
 - **Live-Status:** an/aus, Phase (Zündung, Heizen, Abkühlen), aktuelle Stufe, Raum- und Gehäusetemperatur, Spannung, Fehlercodes.
 - **Laufzeitgrenze mit Verlängern:** Jeder Start läuft höchstens bis zur gewählten Laufzeit. 15 Minuten vorher kommt eine Push-Nachricht. Ein Tipp auf „+1 h“ oder „+2 h“ verlängert ohne Neustart.
 - **Lokale Sicherheitsregeln:** Sie laufen auf dem Werkstatt-PC weiter, auch wenn Server oder Internet ausfallen (siehe [Sicherheit](#sicherheit)).
 - **Verlauf und Protokoll:** Temperaturkurve, Ereignisse, wer wann geschaltet hat.
-- **Push-Nachrichten** über [ntfy](https://ntfy.sh): Fehler, Sicherheitsabschaltung, Werkstatt-PC offline, Erinnerung vor der Abschaltung.
+- **Push-Nachrichten direkt von der WebApp** (Web Push, keine Zusatz-App nötig; optional zusätzlich [ntfy](https://ntfy.sh)): Fehler, Sicherheitsabschaltung, Werkstatt-PC offline, Erinnerung vor der Abschaltung mit „+1 h / +2 h“ direkt in der Nachricht (Android).
 - **Handy-tauglich:** als App installierbar (PWA), heller und dunkler Modus.
 
 ## Aufbau

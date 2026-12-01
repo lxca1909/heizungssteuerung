@@ -21,6 +21,7 @@ from .auth import LoginLimiter, check_login
 from .db import Database
 from .hub import AgentOffline, CommandTimeout, Hub
 from .notify import Notifier
+from .webpush import WebPushSender
 from .settings import Settings
 
 log = logging.getLogger(__name__)
@@ -47,6 +48,16 @@ class AgentPublish(BaseModel):
 AGENT_TOPIC = re.compile(r"^(heater/[A-Za-z0-9_-]{1,32}/(state|ack)|alarm)$")
 
 
+class PushKeys(BaseModel):
+    p256dh: str = Field(min_length=10, max_length=200)
+    auth: str = Field(min_length=10, max_length=100)
+
+
+class PushSubscription(BaseModel):
+    endpoint: str = Field(min_length=10, max_length=1000)
+    keys: PushKeys | None = None
+
+
 class ExtendRequest(BaseModel):
     minutes: int = Field(default=60, ge=15, le=240)
 
@@ -56,7 +67,17 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, start_m
     settings.validate()
     users = settings.user_hashes()
     db = hub.db if hub else Database(settings.db_path)
-    hub = hub or Hub(db, Notifier(settings.ntfy_url, settings.ntfy_token, settings.public_url), settings.topic_prefix,
+    if hub is None:
+        webpush = None
+        if settings.public_url and settings.public_url.startswith("https://"):
+            key_path = Path(settings.db_path).resolve().parent / "vapid_private.pem"
+            webpush = WebPushSender(db, key_path, settings.public_url)
+        else:
+            log.warning("PUBLIC_URL (https://…) fehlt – Web-Push-Benachrichtigungen sind deaktiviert")
+    else:
+        webpush = getattr(hub.notifier, "webpush", None)
+    hub = hub or Hub(db, Notifier(settings.ntfy_url, settings.ntfy_token, settings.public_url, webpush),
+                     settings.topic_prefix,
                      settings.command_timeout_s, transport=settings.transport,
                      agent_timeout_s=settings.agent_timeout_s)
     limiter = LoginLimiter()
@@ -198,6 +219,32 @@ def create_app(settings: Settings | None = None, hub: Hub | None = None, start_m
     @app.post("/api/heater/{heater_id}/stop")
     async def stop(heater_id: str, name: str = Depends(user)) -> dict[str, Any]:
         return await run_command(name, heater_id, {"action": "stop"})
+
+    # ------------------------------------------------------- Web Push
+    @app.get("/api/push/key")
+    async def push_key(_: str = Depends(user)) -> dict[str, Any]:
+        return {"key": webpush.public_key if webpush else None}
+
+    @app.post("/api/push/subscribe")
+    async def push_subscribe(body: PushSubscription, name: str = Depends(user)) -> dict[str, bool]:
+        if webpush is None:
+            raise HTTPException(503, "Web Push ist nicht eingerichtet (PUBLIC_URL fehlt)")
+        if not body.endpoint.startswith("https://") or body.keys is None:
+            raise HTTPException(422, "Ungültiges Abo")
+        await asyncio.to_thread(db.add_push_subscription, body.endpoint, body.keys.p256dh, body.keys.auth, name)
+        return {"ok": True}
+
+    @app.post("/api/push/unsubscribe")
+    async def push_unsubscribe(body: PushSubscription, _: str = Depends(user)) -> dict[str, bool]:
+        await asyncio.to_thread(db.remove_push_subscription, body.endpoint)
+        return {"ok": True}
+
+    @app.post("/api/push/test")
+    async def push_test(name: str = Depends(user)) -> dict[str, Any]:
+        if webpush is None:
+            raise HTTPException(503, "Web Push ist nicht eingerichtet (PUBLIC_URL fehlt)")
+        sent = await webpush.send("Heizung", "Test: Benachrichtigungen funktionieren 👍", "info", user=name)
+        return {"ok": sent > 0, "sent": sent}
 
     # ------------------------------------------------- Agent (TRANSPORT=http)
     def agent_auth(request: Request) -> None:
