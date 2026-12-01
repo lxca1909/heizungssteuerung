@@ -45,6 +45,7 @@ class SimHeater:
         self.run_state = 1  # 1 = aus/standby, 2 = an, 3 = Abkühlphase
         self.mode, self.value = 2, 10
         self.room = 7
+        self.error = 0  # Sunster-Fehlercode (Byte 15), z. B. 8 = Diesel leer
         self.writes: list[bytes] = []
 
     def status_packet(self) -> bytes:
@@ -55,6 +56,7 @@ class SimHeater:
         p[11], p[12] = self.mode, self.value
         p[13] = 10 if self.mode == 4 else (self.value if self.mode == 3 else 1)
         p[14] = 3 if self.run_state == 2 else (4 if self.run_state == 3 else 0)
+        p[15], p[16] = self.error, 0x80   # Fehleranzeige wie bei der echten Heizung
         if self.run_state != 0:                     # schlafend: alles 0 wie bei der echten Heizung
             p[18] = self.room
             p[23:25] = (128).to_bytes(2, "little")    # 12,8 V

@@ -39,6 +39,27 @@ MIN_FAN, MAX_FAN = 1, 10
 RUN_STATE_COOLDOWN = 3
 
 MODE_NAMES = {1: "stufe", 2: "temperatur", 3: "lueften", 4: "vollgas"}
+# Fehlercodes laut Sunster-Bedienungsanleitung (Controller 2602B/2200BSH), Byte 15
+SUNSTER_ERRORS = {
+    1: "E01 – Spannungsfehler (12-V-Heizung: unter 9 V oder über 18 V)",
+    3: "E03 – Glühkerze defekt oder Wackelkontakt",
+    4: "E04 – Kraftstoffpumpe defekt oder Wackelkontakt",
+    5: "E05 – Überhitzung (Luftein- oder -auslass blockiert?)",
+    6: "E06 – Lüfterfehler",
+    7: "E07 – Einlasstemperatursensor defekt",
+    8: "E08 – Diesel leer / Flamme erloschen",
+    9: "E09 – Überhitzungssensor defekt",
+    10: "E10 – Startfehler (Zündung fehlgeschlagen)",
+    11: "11 – CO-Alarm",
+}
+
+
+def error_text(code: int) -> str | None:
+    if not code:
+        return None
+    return SUNSTER_ERRORS.get(code, f"Fehler {code} (unbekannt)")
+
+
 PHASE_NAMES = {0: "standby", 1: "selbsttest", 2: "zuendung", 3: "heizen", 4: "abkuehlen", 6: "lueften"}
 
 _HDR_AA77 = b"\xaa\x77"
@@ -66,12 +87,17 @@ class HeaterStatus:
     error_code: int
 
     @property
+    def error_text(self) -> str | None:
+        return error_text(self.error_code)
+
+    @property
     def cooling_down(self) -> bool:
         return self.run_state == RUN_STATE_COOLDOWN
 
     def to_dict(self) -> dict[str, Any]:
         d = asdict(self)
         d["cooling_down"] = self.cooling_down
+        d["error_text"] = self.error_text
         return d
 
     @property

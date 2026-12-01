@@ -60,6 +60,8 @@ Eine Dieselheizung ist eine Feuerstätte. Wer sie aus der Ferne startet, ist nic
 | Erinnerung vor der Abschaltung | 15 min vorher |
 | Kein Start bei Fehlercode oder in der Abkühlphase | immer |
 | Vollgas aus, wenn der Raum zu warm ist | 30 °C |
+| Vollgas höchstens 2 h am Stück (Sunster-Werksgrenze; die Heizung beendet es sonst selbst) | 120 min |
+| Meldung, wenn die Heizung ohne Befehl aus der WebApp ausgeht (Bedienteil, App, Selbstabschaltung) | immer |
 | CO-Abschaltung (optional, nur mit externem Sensor per MQTT) | ab 50 ppm, Freigabe unter 20 ppm |
 
 Außerdem gilt:
@@ -91,6 +93,8 @@ Die Bluetooth-Kommunikation baut auf der Bibliothek [`diesel-heater-ble`](https:
 - **Modus setzen:** Run-Befehl `01/01` mit Payload `[Modus, Wert, FF, FF]`, z. B. Vollgas `[04, 0A, FF, FF]`. Mit `01/00` und dem aktuellen Modus wird ausgeschaltet.
 - Am Bedienteil wechseln die Modi der Reihe nach: Temperatur → Lüften → Vollgas. Den Stufenmodus (`01`) gibt es bei dieser Heizung nicht. Sie übernimmt die Stufe stattdessen als Solltemperatur.
 - Während der Abkühlphase werden Startbefehle ignoriert.
+- Fehlercodes (Byte 15) entsprechen der Sunster-Anleitung: E01 Spannung, E03 Glühkerze, E04 Pumpe, E05 Überhitzung, E06 Lüfter, E07 Einlasssensor, E08 Diesel leer/Flamme aus, E09 Überhitzungssensor, E10 Startfehler, 11 CO.
+- Laut Anleitung: Temperaturbetrieb regelt bis Stufe 1 herunter und schaltet nie selbst ab; Vollgas (Hochheizmodus) endet nach spätestens 2 h.
 
 Andere Sunster-Modelle können abweichen. Das Testskript schreibt alle Rohdaten in `probe/logs/`, damit sie sich analysieren lassen.
 

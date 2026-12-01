@@ -109,3 +109,23 @@ def test_extend_without_restart():
     assert s.extend("2", 30, now=1000) == 1000 + 1800
     with pytest.raises(ValueError):
         s.extend("3", 30, now=0)
+
+
+
+def test_vollgas_runtime_limit():
+    s = make(max_runtime_min=240, vollgas_max_runtime_min=120)
+    assert s.runtime_for(240, "vollgas") == 120 and s.runtime_for(240, "temperatur") == 240
+    s.on_started("1", 120, now=0, mode="vollgas")
+    assert s.vollgas_until("1") == 7200
+    assert s.extend("1", 60, now=3000) == 7200          # nicht über die Werksgrenze
+    s.on_started("1", 180, now=6000, mode="temperatur")  # Umschalten hebt die Grenze auf
+    assert s.vollgas_until("1") is None and s.deadline("1") == 6000 + 180 * 60
+
+
+def test_external_switch_to_vollgas_starts_limit():
+    s = make(vollgas_max_runtime_min=120, default_runtime_min=240, max_runtime_min=240)
+    temp_mode = replace(RUNNING, mode="temperatur", raw_mode=2)
+    s.check_running("1", temp_mode, now=0)               # extern gestartet, Temperatur
+    assert s.deadline("1") == 240 * 60
+    s.check_running("1", RUNNING, now=600)                # am Bedienteil auf Vollgas
+    assert s.vollgas_until("1") == 600 + 7200 and s.deadline("1") == 600 + 7200

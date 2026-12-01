@@ -14,6 +14,8 @@ Regeln:
 - Fehlercode der Heizung: keine Starts, bis der Fehler weg ist.
 - Abkühlphase: Starts werden abgelehnt (die Heizung ignoriert sie ohnehin).
 - Vollgas: AUS, wenn der Raum ``vollgas_max_room_temp`` erreicht.
+- Vollgas läuft höchstens ``vollgas_max_runtime_min`` am Stück (Sunster-Werksgrenze 2 h,
+  danach schaltet die Heizung ohnehin selbst ab). Für länger: Temperatur 36 °C.
 """
 from __future__ import annotations
 
@@ -32,11 +34,13 @@ class SafetyConfig:
     co_sensor_max_age_s: float = 180.0
     vollgas_max_room_temp: float | None = 30.0
     reminder_min: float = 15.0  # so lange vor der Abschaltung eine Erinnerung senden (0 = aus)
+    vollgas_max_runtime_min: float = 120.0  # Sunster: Hochheizmodus max. 2 h am Stück
 
 
 @dataclass
 class _Run:
     deadline: float
+    vollgas_since: float | None = None
 
 
 @dataclass
@@ -69,12 +73,15 @@ class Safety:
         return self._co_ppm
 
     # ----------------------------------------------------------- Start
-    def runtime_for(self, minutes: float | None) -> float:
+    def runtime_for(self, minutes: float | None, mode: str | None = None) -> float:
         if minutes is None:
             minutes = self.cfg.default_runtime_min
         if minutes <= 0:
             raise ValueError("Laufzeit muss positiv sein")
-        return min(float(minutes), float(self.cfg.max_runtime_min))
+        limit = float(self.cfg.max_runtime_min)
+        if mode == "vollgas":
+            limit = min(limit, float(self.cfg.vollgas_max_runtime_min))
+        return min(float(minutes), limit)
 
     def check_start(self, status: HeaterStatus | None, now: float) -> str | None:
         """None = Start erlaubt, sonst Begründung der Ablehnung."""
@@ -90,10 +97,23 @@ class Safety:
             return "Heizung kühlt noch ab, bitte kurz warten"
         return None
 
-    def on_started(self, heater_id: str, minutes: float, now: float) -> float:
+    def on_started(self, heater_id: str, minutes: float, now: float, mode: str | None = None) -> float:
+        prev = self._runs.get(heater_id)
+        vollgas_since = None
+        if mode == "vollgas":
+            # bleibt Vollgas aktiv (z. B. nur Laufzeit neu gesetzt), zählt die Werksgrenze weiter
+            vollgas_since = prev.vollgas_since if prev and prev.vollgas_since is not None else now
         deadline = now + minutes * 60
-        self._runs[heater_id] = _Run(deadline)
+        if vollgas_since is not None:
+            deadline = min(deadline, vollgas_since + self.cfg.vollgas_max_runtime_min * 60)
+        self._runs[heater_id] = _Run(deadline, vollgas_since)
         return deadline
+
+    def vollgas_until(self, heater_id: str) -> float | None:
+        run = self._runs.get(heater_id)
+        if run is None or run.vollgas_since is None:
+            return None
+        return run.vollgas_since + self.cfg.vollgas_max_runtime_min * 60
 
     def extend(self, heater_id: str, minutes: float, now: float) -> float:
         """Laufzeit einer laufenden Heizung verlängern (ohne Neustart).
@@ -107,7 +127,10 @@ class Safety:
         if minutes <= 0:
             raise ValueError("Verlängerung muss positiv sein")
         new = max(run.deadline, now) + minutes * 60
-        run.deadline = min(new, now + self.cfg.max_runtime_min * 60)
+        new = min(new, now + self.cfg.max_runtime_min * 60)
+        if run.vollgas_since is not None:
+            new = min(new, run.vollgas_since + self.cfg.vollgas_max_runtime_min * 60)
+        run.deadline = max(run.deadline, new)
         return run.deadline
 
     def on_stopped(self, heater_id: str) -> None:
@@ -130,7 +153,14 @@ class Safety:
 
         if heater_id not in self._runs:
             # Extern gestartet (App/Bedienteil): Standard-Laufzeitgrenze ab jetzt.
-            self.on_started(heater_id, self.runtime_for(None), now)
+            self.on_started(heater_id, self.runtime_for(None, status.mode), now, status.mode)
+        run = self._runs[heater_id]
+        if status.mode == "vollgas" and run.vollgas_since is None:
+            # extern (Bedienteil/App) auf Vollgas umgestellt
+            run.vollgas_since = now
+            run.deadline = min(run.deadline, now + self.cfg.vollgas_max_runtime_min * 60)
+        elif status.mode != "vollgas":
+            run.vollgas_since = None
 
         if self.co_alarm:
             return "CO-Alarm"

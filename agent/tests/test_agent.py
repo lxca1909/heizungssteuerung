@@ -153,3 +153,75 @@ async def test_ventilation_command(setup):
     ack = acks(published)[-1]
     assert ack["ok"] and "Lüften Stufe 4" in ack["message"], ack
     assert sim.mode == 3 and sim.value == 4
+
+
+
+def alarms(published, level=None):
+    return [p["message"] for t, p, _ in published if t == "alarm" and (level is None or p["level"] == level)]
+
+
+async def test_sunster_error_text(setup):
+    sim, clock, published, worker, agent = setup
+    await worker.poll_once()
+    sim.error = 8
+    await worker.poll_once()
+    assert any("E08 – Diesel leer" in m for m in alarms(published, "error")), alarms(published)
+    assert worker.state()["status"]["error_text"].startswith("E08")
+
+
+async def test_heater_turned_off_by_itself_is_reported(setup):
+    sim, clock, published, worker, agent = setup
+    await worker.poll_once()
+    await agent.handle_command("1", json.dumps({"action": "start", "mode": "temperatur", "temp": 22, "minutes": 240}))
+    clock.t += 95 * 60
+    sim.run_state = 3                       # Bedienteil/App/Selbstabschaltung – nicht wir
+    await worker.poll_once()
+    msgs = alarms(published, "warning")
+    assert any("nach 1 h 35 min ausgegangen" in m and "ohne Befehl" in m for m in msgs), msgs
+
+
+async def test_own_stop_is_not_reported(setup):
+    sim, clock, published, worker, agent = setup
+    await worker.poll_once()
+    await agent.handle_command("1", json.dumps({"action": "start", "mode": "vollgas"}))
+    await agent.handle_command("1", json.dumps({"action": "stop"}))
+    await worker.poll_once()
+    assert not alarms(published, "warning")
+
+
+async def test_vollgas_capped_at_two_hours(setup):
+    sim, clock, published, worker, agent = setup
+    await worker.poll_once()
+    await agent.handle_command("1", json.dumps({"action": "start", "mode": "vollgas", "minutes": 240}))
+    ack = acks(published)[-1]
+    assert ack["ok"] and "in 120 min" in ack["message"] and "Werksgrenze 2 h" in ack["message"], ack
+    # an der Grenze: Verlängern geht nicht, mit Hinweis auf Temperatur 36 °C
+    await agent.handle_command("1", json.dumps({"action": "extend", "minutes": 60}))
+    assert not acks(published)[-1]["ok"] and "Temperatur 36" in acks(published)[-1]["message"]
+    # Heizung beendet Vollgas selbst kurz vor Ablauf -> eigene Meldung mit Hinweis
+    clock.t += 115 * 60
+    sim.run_state = 3
+    await worker.poll_once()
+    assert any("Werksgrenze 2 h" in m and "Temperatur 36" in m for m in alarms(published, "warning"))
+
+
+async def test_vollgas_extend_up_to_limit(setup):
+    sim, clock, published, worker, agent = setup
+    await worker.poll_once()
+    await agent.handle_command("1", json.dumps({"action": "start", "mode": "vollgas", "minutes": 60}))
+    clock.t += 50 * 60
+    await agent.handle_command("1", json.dumps({"action": "extend", "minutes": 120}))
+    ack = acks(published)[-1]
+    assert ack["ok"] and "länger geht Vollgas nicht" in ack["message"], ack
+    assert worker.state()["remaining_min"] == 70.0
+
+
+async def test_switch_to_temperature_lifts_vollgas_cap(setup):
+    sim, clock, published, worker, agent = setup
+    await worker.poll_once()
+    await agent.handle_command("1", json.dumps({"action": "start", "mode": "vollgas", "minutes": 120}))
+    clock.t += 110 * 60
+    await agent.handle_command("1", json.dumps({"action": "start", "mode": "temperatur", "temp": 36, "minutes": 180}))
+    assert acks(published)[-1]["ok"]
+    assert worker.state()["remaining_min"] == 120.0      # Test-Konfiguration: max. 120 min
+    assert worker.safety.vollgas_until("1") is None

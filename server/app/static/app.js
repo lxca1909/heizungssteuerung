@@ -136,7 +136,8 @@ function renderEvents() {
 const MODES = {
   temperatur: { label: "Temperatur", min: 8, max: 36, def: 20,
     hint: "Die Heizung regelt ihre Leistung selbst, bis die Raumtemperatur erreicht ist." },
-  vollgas: { label: "Vollgas", hint: "Volle Heizleistung – hier gibt es nichts einzustellen." },
+  vollgas: { label: "Vollgas", maxMinutes: 120,
+    hint: "Volle Heizleistung. Die Heizung beendet Vollgas nach spätestens 2 h selbst – für länger Temperatur 36 °C wählen." },
   lueften: { label: "Lüften", min: 1, max: 10, def: 5,
     hint: "Nur Gebläse, Brenner aus. Eingestellt wird die Lüftergeschwindigkeit." },
 };
@@ -190,7 +191,7 @@ function heaterBadge(h) {
   const stale = !h.ts || Date.now() / 1000 - h.ts > STALE_S || state.agentOnline === false;
   let label = "Aus", cls = "";
   if (!h.connected || !s) { label = "Nicht verbunden"; cls = "bad"; }
-  else if (s.error_code) { label = "Fehler " + s.error_code; cls = "bad"; }
+  else if (s.error_code) { label = "Fehler " + (s.error_text ? s.error_text.split(" – ")[0] : s.error_code); cls = "bad"; }
   else if (s.on) {
     label = s.mode === "lueften" ? "Lüftet" : s.phase === "zuendung" ? "Zündet" : s.phase === "selbsttest" ? "Startet" : "Heizt";
     cls = "heat";
@@ -228,7 +229,8 @@ function renderHeater(h) {
   ui.mode = ui.mode || "temperatur";
 
   let note = "";
-  if (h.last_error) note = "Verbindung: " + h.last_error;
+  if (s && s.error_code) note = s.error_text || "Fehler " + s.error_code;
+  else if (h.last_error) note = "Verbindung: " + h.last_error;
   else if (running && h.off_at) {
     const off = new Date(h.off_at * 1000).toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
     note = `Läuft noch ${fmtMinutes(h.remaining_min)} · aus um ${off}`;
@@ -266,6 +268,10 @@ function renderHeater(h) {
     apply.disabled = busy || !online || s.cooling_down || ui.mode === "lueften";
   }
   $(".h-runtime", el).hidden = running;
+  // Vollgas: Laufzeit-Auswahl auf die Werksgrenze (2 h) beschränken
+  const sel = $(".h-minutes", el), maxMin = MODES[ui.mode].maxMinutes || Infinity;
+  [...sel.options].forEach((o) => (o.disabled = Number(o.value) > maxMin));
+  if (Number(sel.value) > maxMin) sel.value = String(maxMin);
   $(".extend-row", el).hidden = !running;
   el.querySelectorAll(".h-extend").forEach((bt) => (bt.disabled = busy || !online));
   const stop = $(".h-stop", el);

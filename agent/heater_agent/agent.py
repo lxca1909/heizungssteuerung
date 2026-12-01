@@ -52,6 +52,8 @@ class HeaterWorker:
         self._wake = asyncio.Event()
         self._backoff = 5.0
         self._reminded_for: float | None = None  # Abschaltzeit, für die schon erinnert wurde
+        self._on_since: float | None = None        # seit wann die Heizung läuft
+        self._expect_off = False                   # wir haben selbst ausgeschaltet
 
     # ---------------------------------------------------------- Zustand
     def state(self) -> dict[str, Any]:
@@ -126,14 +128,38 @@ class HeaterWorker:
 
     async def _apply_status(self, status: HeaterStatus) -> None:
         prev = self.status
+        now = self.clock()
         self.status = status
-        self.last_seen = self.clock()
+        self.last_seen = now
         self.last_error = None
         if status.error_code and (prev is None or prev.error_code != status.error_code):
-            await self.alarm("error", f"Heizung meldet Fehler {status.error_code}")
+            await self.alarm("error", f"Heizung meldet Fehler {status.error_text}")
+        if status.on and self._on_since is None:
+            self._on_since = now
+        if prev is not None and prev.on and not status.on:
+            await self._went_off(prev, status, now)
+        if not status.on:
+            self._on_since = None
+            self._expect_off = False
+
+    async def _went_off(self, prev: HeaterStatus, status: HeaterStatus, now: float) -> None:
+        """Heizung ist aus – ohne dass wir es ausgelöst haben? Dann melden."""
+        if self._expect_off:
+            return
+        ran = f" nach {_fmt_duration(now - self._on_since)}" if self._on_since else ""
+        if status.error_code:
+            return  # Fehler wurde bereits gemeldet
+        vollgas_until = self.safety.vollgas_until(self.id)
+        if prev.mode == "vollgas" and vollgas_until is not None and now >= vollgas_until - 10 * 60:
+            await self.alarm("warning", f"Vollgas{ran} von der Heizung beendet (Werksgrenze 2 h). "
+                                        "Für länger heizen: Temperatur 36 °C.")
+        else:
+            await self.alarm("warning", f"Heizung ist{ran} ausgegangen, ohne Befehl aus der WebApp "
+                                        "(Bedienteil, Sunster-App oder Selbstabschaltung) – kein Fehlercode.")
 
     async def force_off(self, reason: str) -> None:
         await self.alarm("warning", f"Sicherheitsabschaltung: {reason}")
+        self._expect_off = True
         try:
             status = await self.heater.stop()
             await self._apply_status(status)
@@ -163,6 +189,7 @@ class HeaterWorker:
             return False, "Heizung nicht verbunden"
 
         if action == "stop":
+            self._expect_off = True
             status = await self.heater.stop()
             await self._apply_status(status)
             self.safety.on_stopped(self.id)
@@ -174,9 +201,16 @@ class HeaterWorker:
                 return False, "Heizung läuft nicht"
             if self.safety.co_alarm:
                 return False, "CO-Alarm aktiv"
+            before = self.safety.deadline(self.id)
             deadline = self.safety.extend(self.id, float(cmd.get("minutes", 60)), now)
             await self.publish_state()
-            return True, f"Verlängert – läuft bis {time.strftime('%H:%M', time.localtime(deadline))}"
+            until = time.strftime('%H:%M', time.localtime(deadline))
+            if before is not None and deadline <= before and self.safety.vollgas_until(self.id) is not None:
+                return False, (f"Vollgas endet spätestens um {until} (Werksgrenze 2 h). "
+                               "Für länger auf Temperatur 36 °C umstellen.")
+            if self.safety.vollgas_until(self.id) is not None and deadline >= self.safety.vollgas_until(self.id):
+                return True, f"Verlängert bis {until} – länger geht Vollgas nicht (Werksgrenze 2 h)"
+            return True, f"Verlängert – läuft bis {until}"
 
         if action == "start":
             status = await self.heater.status()
@@ -184,8 +218,8 @@ class HeaterWorker:
             denied = self.safety.check_start(status, now)
             if denied:
                 return False, denied
-            minutes = self.safety.runtime_for(cmd.get("minutes"))
             mode = cmd.get("mode", "vollgas")
+            minutes = self.safety.runtime_for(cmd.get("minutes"), mode)
             if mode == "vollgas":
                 status = await self.heater.start_vollgas()
             elif mode == "temperatur":
@@ -197,7 +231,8 @@ class HeaterWorker:
             else:
                 return False, f"Unbekannter Modus: {mode}"
             await self._apply_status(status)
-            self.safety.on_started(self.id, minutes, now)
+            deadline = self.safety.on_started(self.id, minutes, now, mode)
+            minutes = (deadline - now) / 60
             await self.publish_state()
             if not status.on:
                 return False, "Befehl gesendet, Heizung meldet aber noch AUS"
@@ -205,9 +240,15 @@ class HeaterWorker:
                      "lueften": f"Lüften Stufe {status.fan_level}"}.get(status.mode, status.mode)
             if status.raw_mode != {"vollgas": 4, "temperatur": 2, "lueften": 3}[mode]:
                 return False, f"Heizung hat den Modus nicht übernommen (meldet {label})"
-            return True, f"Läuft ({label}), automatisch aus in {minutes:.0f} min"
+            hint = " (Vollgas: Werksgrenze 2 h)" if mode == "vollgas" else ""
+            return True, f"Läuft ({label}), automatisch aus in {minutes:.0f} min{hint}"
 
         return False, f"Unbekannte Aktion: {action}"
+
+
+def _fmt_duration(seconds: float) -> str:
+    m = int(round(seconds / 60))
+    return f"{m // 60} h {m % 60:02d} min" if m >= 60 else f"{m} min"
 
 
 class Agent:
